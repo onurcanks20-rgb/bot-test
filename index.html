@@ -22,6 +22,10 @@
   .du, .bot { max-width:88%; padding:10px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
   .du { align-self:flex-end; background:var(--akzent); color:var(--akzent-text); }
   .bot { align-self:flex-start; background:var(--karte); border:1px solid var(--linie); }
+  .zeile { align-self:flex-start; max-width:100%; display:flex; align-items:center; gap:8px; }
+  .zeile .bot { max-width:calc(100% - 52px); }
+  .vorlesen { flex:none; width:44px; height:44px; padding:0; justify-content:center; border-radius:50%; font-size:18px; background:var(--karte); }
+  .vorlesen.an { border-color:var(--akzent); box-shadow:0 0 0 2px var(--akzent); }
   .melden { align-self:flex-start; margin-top:-4px; color:var(--leise); background:none; }
   .melden.an { color:var(--falsch); border-color:var(--falsch); opacity:1; }
   form { display:flex; gap:8px; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:var(--karte); border-top:1px solid var(--linie); }
@@ -68,8 +72,63 @@ function blase(art, text) {
   const div = document.createElement("div");
   div.className = art;
   div.textContent = text;
-  $("verlauf").append(div);
+  if (art === "bot" && "speechSynthesis" in window) {
+    const zeile = document.createElement("div");
+    zeile.className = "zeile";
+    zeile.append(div, vorleseKnopf(text));
+    $("verlauf").append(zeile);
+  } else $("verlauf").append(div);
   div.scrollIntoView({ block: "end" });
+}
+
+// ── Vorlesen: macht das Handy selbst, ohne KI ──
+const MONATE = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+
+// "1.279,93 €" → "1279 Euro 93", "26.11.2026" → "26. November 2026", Listenpunkte → Pausen
+function zumSprechen(text) {
+  return text
+    .replace(/(-?)(\d{1,3}(?:\.\d{3})*),(\d{2}) €/g, (_, minus, euro, cent) =>
+      `${minus && "minus "}${euro.replaceAll(".", "")} Euro${cent === "00" ? "" : " " + Number(cent)}`)
+    .replaceAll("€", "Euro")
+    .replace(/(\d{2})\.(\d{2})\.(\d{4})/g, (_, tag, monat, jahr) => `${Number(tag)}. ${MONATE[monat - 1]} ${jahr}`)
+    .replace(/:?\n- /g, ". ")
+    .replace(/\.?\n/g, ". ")
+    .replace(/[„“]/g, "");
+}
+
+let sprichtKnopf = null;
+function stillSein() {
+  speechSynthesis.cancel();
+  if (sprichtKnopf) {
+    sprichtKnopf.classList.remove("an");
+    sprichtKnopf.textContent = "🔊";
+    sprichtKnopf.setAttribute("aria-label", "Antwort vorlesen");
+  }
+  sprichtKnopf = null;
+}
+
+function vorleseKnopf(text) {
+  const knopf = document.createElement("button");
+  knopf.type = "button";
+  knopf.className = "vorlesen";
+  knopf.textContent = "🔊";
+  knopf.setAttribute("aria-label", "Antwort vorlesen");
+  knopf.onclick = () => {
+    const warAn = sprichtKnopf === knopf;
+    stillSein();
+    if (warAn) return;                       // zweites Antippen = Stopp
+    const sprache = new SpeechSynthesisUtterance(zumSprechen(text));
+    sprache.lang = "de-DE";
+    const stimme = speechSynthesis.getVoices().find(v => v.lang.replace("_", "-").startsWith("de"));
+    if (stimme) sprache.voice = stimme;
+    sprache.onend = sprache.onerror = () => { if (sprichtKnopf === knopf) stillSein(); };
+    sprichtKnopf = knopf;
+    knopf.classList.add("an");
+    knopf.textContent = "⏹";
+    knopf.setAttribute("aria-label", "Vorlesen stoppen");
+    speechSynthesis.speak(sprache);
+  };
+  return knopf;
 }
 
 function meldeKnopf(eintrag) {
@@ -175,6 +234,7 @@ async function start() {
     status("Laden fehlgeschlagen. Brauchst du Internet? Dann Seite neu laden. (" + fehler.message + ")");
   }
 }
+window.addEventListener("pagehide", () => { if ("speechSynthesis" in window) speechSynthesis.cancel(); });
 start();
 </script>
 </body>
